@@ -844,9 +844,14 @@ function searchScheduler(options) {
     options = options || {}
     if (options.simulate) return nextCheck
 
-    if (nextCheck && nextCheck <= (currTime + 10000) && nextCheck > lastCheck) {
-        checkUpdates()
+    if (mode === "interval") {
+        if (nextCheck <= (currTime + 10000) && nextCheck > lastCheck) checkUpdates()
+        return
     }
+
+    const scheduled = sts.scheduledCheck
+    sts.scheduledCheck = nextCheck
+    if (scheduled && scheduled <= currTime) checkUpdates()
 
     return
 }

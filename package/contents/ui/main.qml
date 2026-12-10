@@ -68,6 +68,7 @@ PlasmoidItem {
         property int count: 0
         property double lastCheck: 0
         property double startTime: Date.now()
+        property double scheduledCheck: 0
         property bool busy: true
         property bool upgrading: false
         property bool error: !busy && errors.length > 0
