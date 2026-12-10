@@ -825,7 +825,7 @@ function searchScheduler(options) {
     if (mode === "interval") {
         const interval = parseFloat(cfg.intervalMinutes)
         const intervalMs = interval * 60 * 1000
-        nextCheck = lastCheck ? (lastCheck + intervalMs) : (currTime + intervalMs)
+        nextCheck = lastCheck ? (lastCheck + intervalMs) : (sts.startTime + intervalMs)
     } else if (mode === "daily") {
         const scheduled = new Date(currTime)
         scheduled.setHours(cfg.dailyHour, cfg.dailyMinute, 0, 0)
