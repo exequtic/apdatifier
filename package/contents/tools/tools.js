@@ -656,7 +656,7 @@ function makeFlatpakList(updates) {
                     const { VO, AC } = description[ID]
                     return {
                         NM: NM.replace(/ /g, "-").toLowerCase(),
-                        DE, LN: "https://flathub.org/apps/" + ID,
+                        DE, LN: (RE === "flathub" || RE === "flatpark") ? `https://${RE}.org/apps/${ID}` : "",
                         ID, BR, RE, AC, CM, RT, IS, DS, VO,
                         VN: VO === VN ? i18n("latest commit") : VN
                     }
