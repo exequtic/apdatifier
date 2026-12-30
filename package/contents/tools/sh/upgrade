@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 source "$(dirname "$0")/utils"
+use_proxy
 
 trap 'echo -e "\n\n$(colorize red bold $ICO_WARN "CTRL+C. $UPGRADE_SKIPPED")"' SIGINT
 
@@ -32,8 +33,6 @@ printClose() {
     tput cnorm
     [[ $(basename "$terminal") = "yakuake" ]] && qdbusCMD sessions removeSession "$(qdbusCMD sessions activeSessionId)"
 }
-
-bin="$sudoBin pacman"; [ "$aur" = true ] && bin=$wrapper
 
 critical_packages=(
     "amd-ucode"
@@ -99,8 +98,16 @@ arch_upgrade() {
 
     test -f "$configDir/env.sh" && source "$configDir/env.sh"
 
+    local bin aurProxyFlags=""
+    if [ "$aur" = true ]; then
+        bin="$wrapper"
+        aurProxyFlags="$(proxy_aur_flags "$wrapper" "$sudoBin" "$archFlags")"
+    else
+        bin="$(proxy_sudo_cmd "$sudoBin") pacman"
+    fi
+
     ignorePkgs="$@"
-    run "$bin -Syu $archFlags ${ignorePkgs:+--ignore $ignorePkgs}"
+    run "$bin -Syu${aurProxyFlags:+ $aurProxyFlags}${archFlags:+ $archFlags}${ignorePkgs:+ --ignore $ignorePkgs}"
 
     for pkg in "${critical_installed[@]}"; do
         afterVersion=$(pacman -Q $pkg | awk '{print $2}')
@@ -131,7 +138,7 @@ widgets_upgrade() {
 fwupd_upgrade() {
     printMsg "fwupdmgr"
     echo
-    run "$sudoBin fwupdmgr update"
+    run "$(proxy_sudo_cmd "$sudoBin") fwupdmgr update"
 }
 
 dnf_upgrade() {
@@ -153,7 +160,7 @@ dnf_upgrade() {
     fi
 
     ignorePkgs="$@"
-    run "$sudoBin dnf5 upgrade --refresh ${ignorePkgs:+--exclude=$ignorePkgs}"
+    run "$(proxy_sudo_cmd "$sudoBin") dnf5 upgrade --refresh ${ignorePkgs:+--exclude=$ignorePkgs}"
 
     if [ "$rebootSystem" = true ]; then
         for pkg in "${dnf_critical_packages[@]}"; do

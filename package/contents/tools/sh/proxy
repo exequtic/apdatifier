@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+
+_proxy_normalize_url() {
+    local url="${1#"${1%%[![:space:]]*}"}"
+    url="${url%"${url##*[![:space:]]}"}"
+    [[ -z "$url" || "$url" == "0" ]] && return 0
+
+    # KDE kioslaverc may store "scheme://host port" (or "scheme:// 0" when unset)
+    if [[ "$url" =~ ^([^[:space:]]+)[[:space:]]+([0-9]+)$ ]]; then
+        local base="${BASH_REMATCH[1]}"
+        local port="${BASH_REMATCH[2]}"
+        [[ "$port" == "0" || "$base" =~ ://$ ]] && return 0
+        url="${base}:${port}"
+    fi
+
+    [[ "$url" =~ [[:space:]] || "$url" =~ ^[A-Za-z0-9+.-]+://(:0)?$ ]] && return 0
+
+    # Normalize KDE's socks:// scheme to socks5h:// (remote DNS, widely supported)
+    local lower="${url,,}"
+    if [[ "$lower" == socks://* ]]; then
+        url="socks5h://${url:8}"
+    fi
+
+    printf '%s' "$url"
+}
+
+_proxy_normalize_no_proxy() {
+    local raw="$1"
+    [[ -z "$raw" ]] && return 0
+
+    local -a items=()
+    local -a out=()
+    local IFS=','
+    read -ra items <<< "$raw"
+
+    local item
+    for item in "${items[@]}"; do
+        item="${item#"${item%%[![:space:]]*}"}"
+        item="${item%"${item##*[![:space:]]}"}"
+        [[ -z "$item" || "$item" == "<local>" ]] && continue
+        if [[ "$item" == "<loopback>" ]]; then
+            out+=(localhost 127.0.0.1 ::1)
+            continue
+        fi
+        [[ "$item" == \*.* ]] && item=".${item#\*.}"
+        out+=("$item")
+    done
+
+    printf '%s' "${out[*]}"
+}
+
+_proxy_unset() {
+    unset http_proxy https_proxy ftp_proxy all_proxy no_proxy \
+          HTTP_PROXY HTTPS_PROXY FTP_PROXY ALL_PROXY NO_PROXY
+}
+
+_proxy_export() {
+    local http="$1" https="$2" ftp="$3" all="$4" noproxy="$5"
+
+    # Go (yay) ignores ALL_PROXY, so fall back to all_proxy for HTTP/HTTPS when unset
+    if [[ -n "$all" ]]; then
+        [[ -z "$http" ]] && http="$all"
+        [[ -z "$https" ]] && https="$all"
+    fi
+
+    _proxy_unset
+
+    if [[ -n "$http" ]]; then
+        export http_proxy="$http" HTTP_PROXY="$http"
+    fi
+    if [[ -n "$https" ]]; then
+        export https_proxy="$https" HTTPS_PROXY="$https"
+    fi
+    if [[ -n "$ftp" ]]; then
+        export ftp_proxy="$ftp" FTP_PROXY="$ftp"
+    fi
+    if [[ -n "$all" ]]; then
+        export all_proxy="$all" ALL_PROXY="$all"
+    fi
+    if [[ -n "$noproxy" && ( -n "$http" || -n "$https" || -n "$ftp" || -n "$all" ) ]]; then
+        export no_proxy="$noproxy" NO_PROXY="$noproxy"
+    fi
+}
+
+apply_proxy() {
+    [[ "${_APDATIFIER_PROXY_APPLIED:-}" == "1" ]] && return 0
+
+    if [[ -z "${proxyMode+x}" ]]; then
+        local cfg="${APDATIFIER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/apdatifier}/config.conf"
+        [[ -r "$cfg" ]] && source "$cfg"
+    fi
+
+    export _APDATIFIER_PROXY_APPLIED=1
+
+    case "${proxyMode:-off}" in
+        off|"")
+            return 0
+            ;;
+        manual)
+            local url noproxy
+            url="$(_proxy_normalize_url "${proxyUrl:-}")"
+            [[ -z "$url" ]] && return 0
+            noproxy="$(_proxy_normalize_no_proxy "${proxyNoProxy:-}")"
+            _proxy_export "$url" "$url" "$url" "$url" "$noproxy"
+            ;;
+        system)
+            local ptype
+            ptype="$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key ProxyType 2>/dev/null)"
+            case "$ptype" in
+                0)
+                    _proxy_unset
+                    ;;
+                1)
+                    local http https ftp socks noproxy rev
+                    http="$(_proxy_normalize_url "$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key httpProxy 2>/dev/null)")"
+                    https="$(_proxy_normalize_url "$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key httpsProxy 2>/dev/null)")"
+                    ftp="$(_proxy_normalize_url "$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key ftpProxy 2>/dev/null)")"
+                    socks="$(_proxy_normalize_url "$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key socksProxy 2>/dev/null)")"
+                    rev="$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key ReversedException 2>/dev/null)"
+                    if [[ "${rev,,}" != "true" ]]; then
+                        noproxy="$(_proxy_normalize_no_proxy "$(kreadconfig6 --file kioslaverc --group "Proxy Settings" --key NoProxyFor 2>/dev/null)")"
+                    fi
+                    _proxy_export "$http" "$https" "$ftp" "$socks" "$noproxy"
+                    ;;
+                4|*)
+                    return 0
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+_proxy_active_vars() {
+    local -a vars=()
+    local v
+    for v in http_proxy https_proxy ftp_proxy all_proxy \
+             HTTP_PROXY HTTPS_PROXY FTP_PROXY ALL_PROXY; do
+        [[ -n "${!v:-}" ]] && vars+=("$v")
+    done
+    (( ${#vars[@]} )) || return 0
+    for v in no_proxy NO_PROXY; do
+        [[ -n "${!v:-}" ]] && vars+=("$v")
+    done
+    local IFS=','
+    printf '%s' "${vars[*]}"
+}
+
+proxy_sudo_cmd() {
+    local bin="${1:-sudo}"
+    if [[ "${proxyMode:-off}" != "off" && "${bin##*/}" == "sudo" ]]; then
+        local vars
+        vars="$(_proxy_active_vars)"
+        if [[ -n "$vars" ]]; then
+            printf '%s --preserve-env=%s' "$bin" "$vars"
+            return 0
+        fi
+    fi
+    printf '%s' "$bin"
+}
+
+proxy_aur_flags() {
+    [[ "${proxyMode:-off}" == "off" ]] && return 0
+    local wrapper_bin="${1:-}"
+    local sudo_bin="${2:-sudo}"
+    local existing_flags="${3:-}"
+
+    case "${wrapper_bin##*/}" in
+        yay|paru)
+            if [[ "${sudo_bin##*/}" == "sudo" && "$existing_flags" != *--sudo* ]]; then
+                local vars
+                vars="$(_proxy_active_vars)"
+                if [[ -n "$vars" ]]; then
+                    printf -- '--sudoflags=-E'
+                fi
+            fi
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    case "${1:-}" in
+        exec)
+            shift
+            [[ "${1:-}" == "--" ]] && shift
+            (( $# )) || exit 1
+            apply_proxy
+            exec "$@"
+            ;;
+    esac
+fi

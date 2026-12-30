@@ -36,6 +36,9 @@
         <entry name="notifyPersistent" type="bool"><default>false</default></entry>
         <entry name="checkConn" type="bool"><default>false</default></entry>
         <entry name="respectMeteredConn" type="bool"><default>false</default></entry>
+        <entry name="proxyMode" type="string"><default>off</default></entry>
+        <entry name="proxyUrl" type="string"><default></default></entry>
+        <entry name="proxyNoProxy" type="string"><default>localhost,127.0.0.1</default></entry>
     </group>
     <group name="Upgrade">
         <entry name="wrapper" type="string"><default></default></entry>

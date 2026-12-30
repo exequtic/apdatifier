@@ -30,6 +30,9 @@ const saveTimestamp = () => execute(writeFile(Math.round(sts.lastCheck).toString
 
 const bash = (script, ...args) => scriptDir + script + ' ' + args.join(' ')
 const shellArg = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'"
+const withProxy = (cmd) => cfg.proxyMode && cfg.proxyMode !== "off"
+    ? bash('proxy', 'exec', '--', cmd)
+    : cmd
 const runInTerminal = (script, ...args) => {
     const selection = cfg.terminal || "kde-default"
     if (selection === "custom" && !String(cfg.terminalCommand || "").trim()) {
@@ -101,16 +104,23 @@ function init() {
             if (Error(code, err)) return
             if (out) {
                 const config = out.trim().split("\n")
-                const convert = value => {
-                    if (!isNaN(parseFloat(value))) return parseFloat(value)
-                    if (value === "true" || value === "false") return value === 'true'
+                const convert = (key, value) => {
+                    const type = typeof plasmoid.configuration[key]
+                    if (type === "boolean") return value === "true"
+                    if (type === "number") return Number(value)
                     return value
                 }
                 config.forEach(line => {
-                    const match = line.match(/(\w+)="([^"]*)"/)
+                    let match = line.match(/^(\w+)="([^"]*)"$/)
+                    let value
+                    if (match) {
+                        value = match[2]
+                    } else if ((match = line.match(/^(\w+)='((?:[^']|'\\'')*)'$/))) {
+                        value = match[2].replace(/'\\''/g, "'")
+                    }
                     if (match) {
                         if (typeof plasmoid.configuration[match[1]] === "object") return // skip font
-                        plasmoid.configuration[match[1]] = convert(match[2])
+                        plasmoid.configuration[match[1]] = convert(match[1], value)
                     }
                 })
             }
@@ -165,10 +175,14 @@ function saveConfig() {
         if (key.endsWith("Default")) {
             let name = key.slice(0, -7)
             if (typeof cfg[name] === "object" || name === "terminalCommand") return
-            config += `${name}="${cfg[name]}"\n`
+            if (name === "proxyUrl" || name === "proxyNoProxy") {
+                config += `${name}=${shellArg(String(cfg[name]).replace(/[\r\n]+/g, ""))}\n`
+            } else {
+                config += `${name}="${cfg[name]}"\n`
+            }
         }
     })
-    execute(writeFile(config, ">", configFile))
+    execute(`umask 077 && ${writeFile(config, ">", configFile)} && chmod 600 "${configFile}"`)
 }
 
 function checkDependencies() {
@@ -414,7 +428,7 @@ function checkUpdates() {
         sts.statusIco = cfg.ownIconsUI ? "status_package" : "apdatifier-package"
         sts.statusMsg = i18n("Checking AUR updates...")
         const cmdArg = cfg.wrapper === "pikaur" ? " -Qua --noconfirm" : " -Qua"
-        execute(cfg.wrapper + cmdArg, (cmd, out, err, code) => {
+        execute(withProxy(cfg.wrapper + cmdArg), (cmd, out, err, code) => {
             if (handleError(code, err, "aur", next)) return
             const updates = out ? out.trim().split("\n") : []
             makeArchList(updates, "aur").then(result => {
@@ -431,7 +445,7 @@ function checkUpdates() {
         sts.statusMsg = i18n("Synchronizing dnf metadata...")
 
         // A failed sync must not abort the check: the queries below can still use the existing cache.
-        execute("dnf5 -q makecache >/dev/null 2>&1", (cmd, out, err, code) => {
+        execute(withProxy("dnf5 -q makecache") + " >/dev/null 2>&1", (cmd, out, err, code) => {
             sts.statusMsg = i18n("Checking dnf updates...")
 
             const qfUpdates = '%{name}|%{arch}|%{evr}|%{repoid}|%{summary}|%{url}\\n'
@@ -471,11 +485,11 @@ function checkUpdates() {
         const next = () => cfg.widgets ? checkWidgets() : cfg.fwupd ? checkFirmwares() : merge()
         sts.statusIco = cfg.ownIconsUI ? "status_flatpak" : "apdatifier-flatpak"
         sts.statusMsg = i18n("Synchronizing flatpak appstream...")
-        execute("flatpak update --appstream >/dev/null 2>&1", (cmd, out, err, code) => {
+        execute(withProxy("flatpak update --appstream") + " >/dev/null 2>&1", (cmd, out, err, code) => {
             if (handleError(code, err, "flatpak", next)) return
             sts.statusIco = cfg.ownIconsUI ? "status_flatpak" : "apdatifier-flatpak"
             sts.statusMsg = i18n("Checking flatpak updates...")
-            execute("flatpak remote-ls --app --updates --show-details", (cmd, out, err, code) => {
+            execute(withProxy("flatpak remote-ls --app --updates --show-details"), (cmd, out, err, code) => {
                 if (handleError(code, err, "flatpak", next)) return
                 const updates = out.trim()
                 makeFlatpakList(updates, "flatpak").then(result => {
@@ -500,7 +514,7 @@ function checkUpdates() {
     function checkFirmwares() {
         sts.statusIco = cfg.ownIconsUI ? "status_package" : "apdatifier-package"
         sts.statusMsg = i18n("Checking firmware updates...")
-        execute("fwupdmgr refresh --force", (cmd, out, err, code) => {
+        execute(withProxy("fwupdmgr refresh --force"), (cmd, out, err, code) => {
             if (handleError(code, err, "fwupdmgr", merge)) return
             execute("fwupdmgr get-updates --json", (cmd, out, err, code) => {
                 if (handleError(code, err, "fwupdmgr", merge)) return
@@ -978,6 +992,11 @@ function validJSON(string, file) {
 
 function isValidFeedUrl(value) {
   return /^https?:\/\/\S+$/i.test((value || "").trim())
+}
+
+function isValidProxyUrl(value) {
+  const v = (value || "").trim()
+  return v === "" || /^(https?|socks4a?|socks5h?):\/\/\S+$/i.test(v)
 }
 
 function parseCustomFeeds(value) {

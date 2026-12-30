@@ -358,7 +358,7 @@ list_current_packages() {
 
 case "$1" in
           "list") list_current_packages;;
-         "check") check_packages_updates;;
+         "check") use_proxy; check_packages_updates;;
        "upgrade") shift; upgrade_package $1 $2;;
     "upgradeAll") upgrade_all_packages;;
                *) exit;;

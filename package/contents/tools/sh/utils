@@ -202,11 +202,27 @@ rss() {
     command -v jq >/dev/null || { echo "${CMD_ERR} jq" >&2; return 127; }
 
     # Wait for DNS to be ready (up to 30s) — avoids failures at boot/resume
-    local host=$(echo "$1" | sed -e 's|^[^/]*//||' -e 's|/.*$||')
-    for i in $(seq 1 30); do
-        getent hosts "$host" >/dev/null 2>&1 && break
-        sleep 1
-    done
+    local target
+    if [[ "${1,,}" == https://* ]]; then
+        target="${https_proxy:-${HTTPS_PROXY:-${all_proxy:-${ALL_PROXY:-$1}}}}"
+    else
+        target="${http_proxy:-${HTTP_PROXY:-${all_proxy:-${ALL_PROXY:-$1}}}}"
+    fi
+    local host="${target#*://}"
+    host="${host%%/*}"
+    host="${host##*@}"
+    if [[ "$host" == \[*\]* ]]; then
+        host="${host#\[}"
+        host="${host%%\]*}"
+    else
+        host="${host%%:*}"
+    fi
+    if [[ -n "$host" && ! "$host" =~ ^([0-9]+\.){3}[0-9]+$ && "$host" != *:* ]]; then
+        for i in $(seq 1 30); do
+            getent hosts "$host" >/dev/null 2>&1 && break
+            sleep 1
+        done
+    fi
 
     makeTempDir
     trap cleanup EXIT
@@ -526,13 +542,18 @@ checkPkgs() {
     for pkg in $utils; do command -v "$pkg" || echo; done
 }
 
+use_proxy() {
+    source "$scriptDir/proxy"
+    apply_proxy
+}
+
 case "$1" in
-          "syncdb") sync_dbs ;;
-             "rss") shift; rss "$@" ;;
+          "syncdb") use_proxy; sync_dbs ;;
+             "rss") shift; use_proxy; rss "$@" ;;
     "combineFiles") shift; combineFiles $1 ;;
  "currentVersions") checkCurrentVersions ;;
         "getIcons") shift; getIcons "$@" ;;
-      "installDev") install_devel ;;
+      "installDev") use_proxy; install_devel ;;
    "installStable") install_stable ;;
        "uninstall") uninstall ;;
        "checkPkgs") shift; checkPkgs "$@" ;;
