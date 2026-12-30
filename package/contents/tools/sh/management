@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 source "$(dirname "$0")/utils"
+use_proxy
 
 [ "$1" ] && selected="$1" || selected=0
 
@@ -12,9 +13,12 @@ command -v flatpak >/dev/null && have_flatpak=true
 if [[ $aur != true || -z $wrapper ]]; then
     wrapper="pacman"
     wrapper_sudo="$sudoBin $wrapper"
+    wrapper_net="$(proxy_sudo_cmd "$sudoBin") $wrapper"
 else
     wrapper="${wrapper##*/}"
     wrapper_sudo=$wrapper
+    aur_proxy_flags="$(proxy_aur_flags "$wrapper" "$sudoBin")"
+    wrapper_net="$wrapper${aur_proxy_flags:+ $aur_proxy_flags}"
 fi
 
 if [[ $termFont = "true" ]]; then
@@ -307,7 +311,11 @@ fzfExec() {
     if [[ -n "$packages" ]]; then
         packages=$(echo "$packages" | oneLine)
         printExec "$wrapper_sudo $argAction $packages"
-        $wrapper_sudo $argAction $packages
+        if [[ $argAction == -S* ]]; then
+            $wrapper_net $argAction $packages
+        else
+            $wrapper_sudo $argAction $packages
+        fi
         pressReturn
     fi
 
@@ -411,11 +419,14 @@ cleanCache() {
 rebuildPython() {
     tui_exit
 
+    local rebuild_label="$wrapper_sudo" rebuild_cmd="$wrapper_net"
     if [[ $wrapper = "pacman" ]]; then
         found=0
         for h in yay paru pikaur; do
             if command -v "$h" >/dev/null 2>&1; then
-                wrapper_sudo="$h"
+                local flags="$(proxy_aur_flags "$h" "$sudoBin")"
+                rebuild_label="$h"
+                rebuild_cmd="$h${flags:+ $flags}"
                 found=1
                 break
             fi
@@ -435,7 +446,7 @@ rebuildPython() {
     if [[ -z "$rebuild_packages" ]]; then
         printDone "$MNG_DONE"
     else
-        printExec "$wrapper_sudo -S --rebuild" "$rebuild_packages"
+        printExec "$rebuild_label -S --rebuild" "$rebuild_packages"
         while true; do
             printQuestion "$MNG_RESUME"; read -r answer
             case "$answer" in
@@ -444,7 +455,7 @@ rebuildPython() {
                         *)  ;;
             esac
         done
-        pacman -Qqo "$rebuild_dir" | pacman -Qqm - | $wrapper -S --rebuild -
+        pacman -Qqo "$rebuild_dir" | pacman -Qqm - | $rebuild_cmd -S --rebuild -
     fi
 
     pressReturn
@@ -575,7 +586,7 @@ dnfAvailable() {
         names=$(echo "$names" | oneLine)
         printExec "dnf5 install $names"
         if dnf_ask "$MNG_DNF_ADD"; then
-            $sudoBin dnf5 install $names
+            $(proxy_sudo_cmd "$sudoBin") dnf5 install $names
             pressReturn
         fi
     fi

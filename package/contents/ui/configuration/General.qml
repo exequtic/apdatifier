@@ -46,6 +46,9 @@ SimpleKCM {
 
     property alias cfg_checkConn: checkConn.checked
     property alias cfg_respectMeteredConn: respectMeteredConn.checked
+    property string cfg_proxyMode: plasmoid.configuration.proxyMode
+    property alias cfg_proxyUrl: proxyUrl.text
+    property alias cfg_proxyNoProxy: proxyNoProxy.text
 
     property var cfg: plasmoid.configuration
     property var pkg: plasmoid.configuration.packages
@@ -814,6 +817,75 @@ SimpleKCM {
             CheckBox {
                 id: respectMeteredConn
                 text: i18n("Respect metered connection")
+            }
+
+            RowLayout {
+                Kirigami.FormData.label: i18n("Proxy") + ":"
+
+                ComboBox {
+                    id: proxyMode
+                    textRole: "name"
+                    model: [
+                        { name: i18n("Default (Environment)"), value: "off" },
+                        { name: i18n("System (KDE)"), value: "system" },
+                        { name: i18n("Manual"), value: "manual" }
+                    ]
+                    currentIndex: JS.setIndex(cfg_proxyMode, model)
+                    onActivated: cfg_proxyMode = model[currentIndex].value
+                }
+
+                Button {
+                    visible: cfg_proxyMode === "system"
+                    icon.name: "settings-configure"
+                    text: i18n("Configure...")
+                    onClicked: KCMLauncher.openSystemSettings("kcm_proxy")
+                }
+
+                Kirigami.ContextualHelpButton {
+                    visible: cfg_proxyMode === "system"
+                    toolTipText: i18n("Uses proxy settings from KDE System Settings (PAC/WPAD scripts are not supported).")
+                }
+            }
+
+            RowLayout {
+                Kirigami.FormData.label: i18n("Proxy URL") + ":"
+                visible: cfg_proxyMode === "manual"
+
+                TextField {
+                    id: proxyUrl
+                    Layout.preferredWidth: 280
+                    placeholderText: "http://127.0.0.1:7890"
+                    font.family: "monospace"
+                }
+
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Supported schemes: %1.<br>Optional authentication: %2", "<b>http://</b>, <b>https://</b>, <b>socks4://</b>, <b>socks4a://</b>, <b>socks5://</b>, <b>socks5h://</b>", "<b>scheme://user:pass@host:port</b>")
+                }
+            }
+
+            Label {
+                visible: cfg_proxyMode === "manual" && !JS.isValidProxyUrl(proxyUrl.text)
+                text: i18n("Enter a valid proxy URL with scheme (e.g. %1 or %2)", "http://host:port", "socks5h://host:port")
+                color: Kirigami.Theme.negativeTextColor
+                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                wrapMode: Text.WordWrap
+                Layout.maximumWidth: 360
+            }
+
+            RowLayout {
+                Kirigami.FormData.label: i18n("No proxy") + ":"
+                visible: cfg_proxyMode === "manual"
+
+                TextField {
+                    id: proxyNoProxy
+                    Layout.preferredWidth: 280
+                    placeholderText: "localhost,127.0.0.1"
+                    font.family: "monospace"
+                }
+
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Comma-separated list of hosts, domains, or CIDRs that bypass the proxy.")
+                }
             }
         }
     }
